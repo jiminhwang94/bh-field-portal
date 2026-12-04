@@ -23,7 +23,7 @@ const SHELL = [
   './js/local/store-reports.js', './js/local/store-work.js',
   './js/views/guides.js', './js/views/guide-page.js', './js/views/inventory.js', './js/views/fields.js',
   './js/views/driving.js',
-  './js/views/report.js', './js/views/report-common.js', './js/views/report-parts.js', './js/views/report-partspicker.js', './js/views/history.js', './js/views/store.js', './js/views/stats.js', './js/views/work.js', './js/workpicker.js', './js/views/settings.js',
+  './js/views/report.js', './js/views/report-common.js', './js/views/report-parts.js', './js/views/report-partspicker.js', './js/views/report-followup.js', './js/views/history.js', './js/views/store.js', './js/views/stats.js', './js/views/work.js', './js/workpicker.js', './js/views/settings.js',
   './icons/icon-192.png', './icons/apple-touch-icon.png',
   './fonts/PretendardVariable.woff2',   // 현장은 오프라인이라 서체도 담아 둔다
 ];

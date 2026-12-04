@@ -210,6 +210,35 @@ a.door:hover { box-shadow: inset 0 0 0 3px var(--color-accent); }
 .auto-no__value { font-size: 20px; font-weight: 800; letter-spacing: -0.01em; }
 .auto-no__hint { font-size: 15px; color: var(--color-muted); }
 
+/* 후속 방문 (v3.50) — 체크하면 앞 리포트를 고른다. 시트에는 앞 리포트 번호만 */
+.field--followup { gap: 8px; }
+.fu-box {
+  display: flex; flex-direction: column; gap: 10px; padding: 10px 16px 14px;
+  border: 1.5px solid var(--color-border); border-radius: 14px; background: var(--color-surface);
+}
+.field--followup.is-on .fu-box { border-color: var(--color-accent); background: var(--color-bg); }
+.fu-check { font-size: 17px; font-weight: 700; min-height: var(--touch-sm); }
+.fu-pick { min-height: 64px; }
+.fu-chosen {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 16px;
+  border: 3px solid var(--color-accent); border-radius: 14px; background: var(--color-accent-tint);
+}
+.fu-chosen__main { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.fu-chosen__store { font-size: 20px; font-weight: 800; letter-spacing: -0.02em; }
+.fu-chosen__no { font-size: 15px; font-weight: 700; color: var(--color-muted); }
+/* 앞 리포트 고르기 창 */
+.fu-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; max-height: 52vh; overflow-y: auto; }
+.fu-item {
+  display: flex; flex-direction: column; gap: 4px; text-align: left; cursor: pointer;
+  min-height: 72px; padding: 12px 16px; border-radius: 14px; font: inherit; color: var(--color-text);
+  background: var(--color-bg); border: 2px solid var(--color-border);
+}
+.fu-item:hover { border-color: var(--color-accent); }
+.fu-item__top { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.fu-item__store { font-size: 18px; font-weight: 800; }
+.fu-item__no { font-size: 15px; font-weight: 700; color: var(--color-muted); }
+.fu-item__meta { font-size: 15px; color: var(--color-text-2); line-height: 1.4; }
+
 /* 고르기 칸 — 큰 버튼 한 줄 */
 .choice-row { display: flex; flex-wrap: wrap; gap: 10px; }
 .choice-btn {

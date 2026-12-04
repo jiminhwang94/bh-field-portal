@@ -40,6 +40,8 @@ export function sampleReportNumber(date = new Date()) {
 /** 이 칸은 몇 번째 단계에 묻나 — 이름표로 정한다 */
 export function stepOf(field) {
   const l = noSpace(field.fieldLabel);
+  // 후속 방문 (앞 리포트 번호) — 1단계에서 고른다
+  if (l.includes('후속')) return 'visit';
   if (l.includes('리포트번호') || l.includes('고객사') || l.includes('매장') || l.includes('식당')) return 'visit';
   if (l.includes('시리얼') || l.includes('모델') || l.includes('로봇')) return 'robot';
   if (isIssueLabel(field.fieldLabel) || l.includes('오류코드') || l.includes('증상')) return 'problem';
@@ -153,7 +155,7 @@ export async function reportFormView(view) {
           values[f.id].value = seeded.code;
         } else if (seeded.model && label.replace(/\s/g, '').includes('로봇모델')) {
           values[f.id].value = seeded.model;
-        } else if (seeded.action && label.includes('조치')) {
+        } else if (seeded.action && label.includes('조치') && !label.includes('후속')) {
           values[f.id].value = seeded.action;     // 가이드에서 마친 단계 (v3.35)
         }
       }
@@ -182,7 +184,15 @@ export async function reportFormView(view) {
   // 3C — 증상(이슈 유형을 이 칸 안에서 고른다) → 원인 → 조치 (v3.42)
   const symptomField = fields.find((f) => f.fieldLabel.includes('증상'));
   const causeField = fields.find((f) => noSpace(f.fieldLabel) === '원인');
-  const actionField = fields.find((f) => f.fieldLabel.includes('조치') && !noSpace(f.fieldLabel).includes('처리'));
+  // '후속' 이 든 칸은 앞 리포트 번호 칸이다 — 누가 '후속 조치' 로 이름을 바꿔도 3C 조치 칸으로 잡지 않는다
+  const actionField = fields.find((f) => f.fieldLabel.includes('조치')
+    && !noSpace(f.fieldLabel).includes('처리') && !noSpace(f.fieldLabel).includes('후속'));
+  /** 이어지는 방문이면 앞 리포트 번호가 들어 있는 칸 (빈 값 = 후속 아님) */
+  const followupField = fields.find((f) => noSpace(f.fieldLabel).includes('후속'));
+  const followupNow = () => (followupField ? String(values[followupField.id].value || '').trim() : '');
+  let fuOn = Boolean(followupNow());   // 체크만 하고 아직 안 골랐을 때도 켜진 채로 둔다
+  /** 고른 앞 리포트의 매장 · 날짜 (번호만 시트에 간다 — 이건 화면에 보일 것) */
+  let fuMeta = null;
   // 이슈 유형 목록 (원인 · 조치 목록이 여기 있다) — 고르기 창에서 바뀌면 다시 읽는다
   let workList = workField ? await api.workList() : { cats: [], items: [] };
   const allGuides = codeField || workField ? (await api.listGuides()).items : [];
@@ -203,6 +213,14 @@ export async function reportFormView(view) {
   // 같은 로봇의 지난 기록 — 최근 3달 **받아 둔** 이력 (시트에 묻지 않는다 · 뒤에서 한 번 읽는다)
   let pastEntries = [];
   cachedEntries(3).then((list) => { pastEntries = list; paintRobotHints(); repaint3c(); }).catch(() => {});
+  // 고치기 · 임시보관에서 돌아왔으면 적혀 있는 앞 리포트 번호의 매장 · 날짜를 찾아 붙인다
+  if (followupNow()) {
+    cachedEntries(6).then((list) => {
+      const no = followupNow();
+      const hit = list.find((e) => valueOf(e, '리포트 번호') === no);
+      if (hit) { fuMeta = { number: no, store: hit.store || '', date: hit.date || '' }; repaintFollowup(); }
+    }).catch(() => {});
+  }
 
 
   /**
@@ -286,6 +304,61 @@ export async function reportFormView(view) {
     paintRobotHints();
   }
 
+  /**
+   * 후속 방문 (v3.50) — 같은 문제로 다시 간 방문이면 체크하고 앞 리포트를 고른다.
+   * 시트에는 앞 리포트 번호만 간다. 체크를 끄면 칸을 비운다 (빈 칸 = 후속 아님).
+   */
+  function followupHtml(field, tag) {
+    const now = followupNow();
+    const on = fuOn || Boolean(now);
+    const meta = fuMeta && fuMeta.number === now ? fuMeta : null;
+    return `<div class="field field--wide field--followup${on ? ' is-on' : ''}" ${tag}>
+      <label>${h(field.fieldLabel)}</label>
+      <div class="fu-box">
+        <label class="check fu-check"><input type="checkbox" data-act="fu-toggle" ${on ? 'checked' : ''} />
+          이전 방문의 후속 조치입니다</label>
+        <input type="hidden" data-input="${field.id}" value="${h(now)}" />
+        ${!on ? '<span class="hint">같은 문제로 다시 온 방문이면 체크하고 앞 리포트를 고르세요</span>'
+          : now ? `
+          <div class="fu-chosen">
+            <span class="fu-chosen__main">
+              <b class="fu-chosen__store">${h(meta && meta.store ? meta.store : '앞 리포트')}</b>
+              <span class="fu-chosen__no tnum">${h(now)}${meta && meta.date ? ` · ${h(meta.date)}` : ''}</span>
+            </span>
+            <button class="btn btn-secondary" data-act="fu-open" type="button">바꾸기</button>
+          </div>`
+          : '<button class="ticket ticket--manual fu-pick" data-act="fu-open" type="button">앞 리포트 고르기</button>'}
+      </div></div>`;
+  }
+
+  function repaintFollowup() {
+    if (!followupField) return;
+    const box = view.querySelector(`#reportForm [data-field-id="${followupField.id}"]`);
+    if (box) box.outerHTML = fieldHtml(followupField);
+  }
+
+  async function openFollowup() {
+    const { openFollowupPicker } = await import('./report-followup.js');
+    openFollowupPicker({
+      exceptKey: editingLink ? `${editingLink.sheetName}#${editingLink.row}` : '',
+      onPick: (number, entry) => {
+        values[followupField.id].value = number;
+        fuOn = true;
+        fuMeta = { number, store: (entry && entry.store) || '', date: (entry && entry.date) || '' };
+        repaintFollowup();
+        // 매장명이 비어 있으면 앞 리포트의 매장으로 채운다 (적어 둔 매장명은 건드리지 않는다)
+        const store = entry && entry.store;
+        if (store && storeField && !String(values[storeField.id].value || '').trim()) {
+          values[storeField.id].value = store;
+          const el = /** @type {HTMLInputElement|null} */ (view.querySelector(`[data-input="${storeField.id}"]`));
+          if (el) el.value = store;
+          paintPastVisits();
+          paintRobotHints();
+        }
+      },
+    });
+  }
+
   function fieldHtml(field) {
     const state = values[field.id];
     // 저절로 채워지는 리포트 번호에는 필수 표시를 달지 않는다 — 사람이 채울 칸이 아니다 (v3.48)
@@ -307,6 +380,7 @@ export async function reportFormView(view) {
             </div>` : ''}
         </div>`;
     }
+    if (followupField && field.id === followupField.id) return followupHtml(field, tag);
     // 이슈 유형 — 증상 칸 안에서 고른다. 값은 그대로 들고 다닌다 (시트 '이슈 유형' 칸)
     if (workField && symptomField && field.id === workField.id) {
       return `<div class="field" hidden ${tag}>${label}<input type="hidden" data-input="${field.id}" value="${h(state.value)}" /></div>`;
@@ -1032,6 +1106,15 @@ export async function reportFormView(view) {
       render();
       return;
     }
+    // ── 후속 방문 (v3.50) — 체크하면 바로 고르기 창을 연다
+    if (act === 'fu-toggle') {
+      fuOn = /** @type {HTMLInputElement} */ (btn).checked;
+      if (!fuOn) { values[followupField.id].value = ''; fuMeta = null; }
+      repaintFollowup();
+      if (fuOn && !followupNow()) openFollowup();
+      return;
+    }
+    if (act === 'fu-open') { openFollowup(); return; }
     if (act === 'pick-number') {
       const value = btn.dataset.value;
       if (value === '__manual__') {
