@@ -2908,10 +2908,14 @@ function handleReports(ss, body) {
         for (var hi = 0; hi < body.headers.length; hi++) {
           byName[String(body.headers[hi] || '').trim()] = line[hi];
         }
+        // 고치는 기기가 모르는 칸은 **있던 값을 그대로 둔다** (v3.50). 예전에는 비웠다 —
+        // 새 항목(후속 방문 등)을 아직 안 받은 기기가 고치면 남이 적은 값이 지워졌다.
+        var keepU = target.getRange(rowIndex, 1, 1, blockU.headers.length).getValues()[0];
         var mapped = [];
         for (var bi = 0; bi < blockU.headers.length; bi++) {
           var key = blockU.headers[bi];
-          mapped.push(Object.prototype.hasOwnProperty.call(byName, key) ? byName[key] : '');
+          mapped.push(Object.prototype.hasOwnProperty.call(byName, key) ? byName[key]
+            : (keepU[bi] === undefined || keepU[bi] === null ? '' : keepU[bi]));
         }
         line = mapped;
       }

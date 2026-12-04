@@ -1846,6 +1846,78 @@ check('운영 탭은 알려진 탭 맨 뒤에 차례대로 모인다 (모르는 
   check('두 번 눌러도 다시 정렬하지 않는다', env.sortCalls.count === 0 && again.sorted.length === 0);
 }
 
+console.log('── 후속 방문 칸이 이미 쓰는 달 탭에 끼어든다 (v3.50)');
+{
+  // 실제 2026-11 탭의 열 차례 그대로 (옛 앱이 쓴 탭)
+  const OLD = ['작성일시', '작성자', '리포트 번호', '매장명', '로봇 시리얼', '로봇 모델', '사용 부품', '현장 사진',
+               '증상 요약', '원인', '조치 내용', '처리 결과', '이슈 유형', '고객사 리포트', '상태'];
+  // 새 앱 기기 차례 — 후속 방문은 고객사 리포트 바로 뒤 (ensureFollowupField)
+  const NEW = ['작성일시', '작성자', '리포트 번호', '고객사 리포트', '후속 방문', '매장명', '로봇 시리얼', '로봇 모델',
+               '사용 부품', '이슈 유형', '현장 사진', '증상 요약', '원인', '조치 내용', '처리 결과', '상태'];
+  const T = '2098-11';
+  const rowOf = (heads, v) => heads.map((h) => (h in v ? v[h] : ''));
+  const up = (heads, v, auto) => call({ sheetName: T, headers: heads, row: rowOf(heads, v),
+    autoNumber: auto ? { label: '리포트 번호', date: auto } : undefined });
+  const pull = () => call({ reports: 'pull', sheetName: T });
+  const cell = (r, row, name) => row.cells[r.headers.indexOf(name)];
+
+  up(OLD, { 작성일시: '2098-11-01 09:00', 작성자: '옛', '리포트 번호': 'P981101-01', 매장명: '앞매장',
+            '조치 내용': '벨트 조임', '처리 결과': '재방문 필요', '고객사 리포트': 'C-1', 상태: '조치 진행 중' });
+  up(OLD, { 작성일시: '2098-11-02 09:00', 작성자: '옛', '리포트 번호': 'P981102-01', 매장명: '옆매장',
+            '조치 내용': '퓨즈 교체', 상태: '조치 완료' });
+  let r = up(NEW, { 작성일시: '2098-11-05 09:00', 작성자: '새', '후속 방문': 'P981101-01', 매장명: '앞매장',
+                    '조치 내용': '벨트 교체', 상태: '조치 진행 중' }, '981105');
+  check('새 앱이 후속 방문을 담아 올릴 수 있다 · 리포트 번호도 그대로 매긴다', r.ok && r.reportNumber === 'P981105-01', JSON.stringify(r));
+  let p = pull();
+  const H = p.headers;
+  check('★ 후속 방문 열은 고객사 리포트 바로 뒤에 끼고, 상태는 맨 끝에 남는다',
+        H.indexOf('후속 방문') === H.indexOf('고객사 리포트') + 1 && H[H.length - 1] === '상태' && H.length === OLD.length + 1,
+        H.join(' · '));
+  const [a, b, c] = p.rows;
+  check('★ 열이 끼어도 옛 줄 값은 제 이름 칸에 그대로 (매장 · 조치 · 고객사 · 상태)',
+        cell(p, a, '매장명') === '앞매장' && cell(p, a, '조치 내용') === '벨트 조임' && cell(p, a, '고객사 리포트') === 'C-1'
+        && cell(p, a, '상태') === '조치 진행 중' && cell(p, a, '후속 방문') === ''
+        && cell(p, b, '상태') === '조치 완료' && cell(p, b, '매장명') === '옆매장', JSON.stringify([a.cells, b.cells]));
+  check('새 줄은 이름대로 — 후속 방문엔 앞 번호, 조치 내용엔 조치',
+        cell(p, c, '후속 방문') === 'P981101-01' && cell(p, c, '조치 내용') === '벨트 교체' && cell(p, c, '매장명') === '앞매장'
+        && cell(p, c, '상태') === '조치 진행 중', JSON.stringify(c.cells));
+
+  r = up(OLD, { 작성일시: '2098-11-06 09:00', 작성자: '옛', 매장명: '뒷매장', '조치 내용': '청소', 상태: '모니터링' }, '981106');
+  p = pull();
+  const d = p.rows[3];
+  check('★ 열이 낀 뒤에 옛 앱이 올려도 칸이 밀리지 않는다 (후속 방문은 빈칸)',
+        r.ok && cell(p, d, '매장명') === '뒷매장' && cell(p, d, '조치 내용') === '청소' && cell(p, d, '상태') === '모니터링'
+        && cell(p, d, '후속 방문') === '' && cell(p, d, '리포트 번호') === 'P981106-01', JSON.stringify(d.cells));
+
+  r = call({ reports: 'status', sheetName: T, row: a.row, status: '조치 완료',
+             expect: { createdAt: '2098-11-01 09:00', store: '앞매장' } });
+  p = pull();
+  check('★ 열이 낀 뒤에도 옛 줄 상태 바꾸기가 상태 칸에 들어간다', r.ok && cell(p, p.rows[0], '상태') === '조치 완료'
+        && cell(p, p.rows[0], '고객사 리포트') === 'C-1', JSON.stringify(r));
+
+  // 옛 앱이 새 앱이 쓴 후속 리포트를 고친다 — 옛 앱 항목에도 후속 방문이 있으면 값을 그대로 들고 온다.
+  // 시트 [리포트 항목] 에 후속 방문이 들어가 있으면 옛 앱도 그 칸을 받는다 (빈 글칸으로 보인다).
+  const OLD_WITH = [...OLD.slice(0, -1), '후속 방문', '상태'];
+  r = call({ reports: 'update', sheetName: T, row: c.row, expect: { createdAt: '2098-11-05 09:00', store: '앞매장' },
+             headers: OLD_WITH, row_values: rowOf(OLD_WITH, { 작성일시: '2098-11-05 09:00', 작성자: '새', '리포트 번호': 'P981105-01',
+               매장명: '앞매장', '조치 내용': '벨트 교체 · 장력 확인', '후속 방문': 'P981101-01', 상태: '조치 진행 중' }) });
+  p = pull();
+  const c2 = p.rows.find((x) => cell(p, x, '리포트 번호') === 'P981105-01');
+  check('★ 옛 앱이 고쳐도 후속 방문 값이 남고 열이 늘지 않는다',
+        r.ok && c2 && cell(p, c2, '후속 방문') === 'P981101-01' && cell(p, c2, '조치 내용') === '벨트 교체 · 장력 확인'
+        && p.headers.length === OLD.length + 1, JSON.stringify(r) + ' ' + JSON.stringify(c2 && c2.cells));
+
+  // 아직 항목을 안 받은 옛 앱 — 후속 방문 칸 자체를 모른다
+  r = call({ reports: 'update', sheetName: T, row: c2.row, expect: { createdAt: '2098-11-05 09:00', store: '앞매장' },
+             headers: OLD, row_values: rowOf(OLD, { 작성일시: '2098-11-05 09:00', 작성자: '새', '리포트 번호': 'P981105-01',
+               매장명: '앞매장', '조치 내용': '벨트 교체 · 장력 확인 · 재점검', 상태: '조치 완료' }) });
+  p = pull();
+  const c3 = p.rows.find((x) => cell(p, x, '리포트 번호') === 'P981105-01');
+  check('★ 후속 방문을 모르는 옛 앱이 고쳐도 그 칸 값은 지워지지 않는다',
+        r.ok && c3 && cell(p, c3, '후속 방문') === 'P981101-01' && cell(p, c3, '상태') === '조치 완료'
+        && cell(p, c3, '조치 내용') === '벨트 교체 · 장력 확인 · 재점검', JSON.stringify(c3 && c3.cells));
+}
+
 console.log('='.repeat(62));
 if (failures.length) {
   console.log(`❌ 실패 ${failures.length}건: ${failures.join(', ')}`);
