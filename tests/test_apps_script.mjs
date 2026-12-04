@@ -456,10 +456,12 @@ const headerOf = (sheet) => {
   return line;
 };
 check('같은 항목이면 이어 붙인다', tab.getLastRow() === 4, `${tab.getLastRow()}행`);
+// 새 달 탭은 앞 달 탭의 열 차례를 따른다 (v3.50) — 이 가짜 시트에는 앞선 시험의 달 탭이 있어 그 배치로 시작한다
+const before1 = headerOf(tab);
 check('항목 줄은 2행이다',
       tab.getRange(2, 1, 1, 1).getValues()[0][0] === '작성일시');
 
-// 항목을 하나 더한 채로 올린다 → 표는 그대로 하나, 그 자리에 **열이 끼워진다**
+// 항목을 하나 더한 채로 올린다 → 표는 그대로 하나, **맨 오른쪽에 열이 붙는다** (v3.50 — 가운데에 끼우면 뒤 열이 밀린다)
 const moved = call({ sheetName: '2099-01', headers: H2,
                      row: ['2099-01-07 10:00', '김현장', '한솔', 'E-3', '패드 교체', '모니터링'] });
 check('탭을 새로 만들지 않는다', !ss.getSheetByName('2099-01 (2)'),
@@ -467,8 +469,9 @@ check('탭을 새로 만들지 않는다', !ss.getSheetByName('2099-01 (2)'),
 check('응답의 탭 이름이 그대로다', moved.sheetName === '2099-01', String(moved.sheetName));
 check('항목 줄은 여전히 하나다', headerRowsOf(tab).length === 1,
       headerRowsOf(tab).join(', '));
-check('2행 항목 줄에 새 항목이 제자리에 끼워진다',
-      headerOf(tab).join('|') === H2.join('|'), headerOf(tab).join('|'));
+const after1 = headerOf(tab);
+check('★ 새 항목은 맨 오른쪽에 붙고 있던 열은 그대로다',
+      after1.join('|') === [...before1, '조치 내용'].join('|'), `${before1.join('|')} → ${after1.join('|')}`);
 const stateCol = headerOf(tab).indexOf('상태') + 1;
 check('옛 줄의 상태 값이 상태 열로 함께 옮겨진다',
       tab.getRange(3, stateCol).getValue() === '조치 완료',
@@ -484,18 +487,18 @@ call({ sheetName: '2099-01', headers: H3,
 check('순서 이동은 항목 줄을 만들지 않는다', headerRowsOf(tab).length === 1,
       headerRowsOf(tab).join(', '));
 check('순서 이동은 시트 열 배치를 바꾸지 않는다',
-      headerOf(tab).join('|') === H2.join('|'), headerOf(tab).join('|'));
+      headerOf(tab).join('|') === after1.join('|'), headerOf(tab).join('|'));
 check('값은 이름에 맞는 열로 들어간다',
       tab.getRange(6, headerOf(tab).indexOf('오류 코드') + 1).getValue() === 'E-4'
       && tab.getRange(6, headerOf(tab).indexOf('식당명') + 1).getValue() === '옥동식',
-      `${tab.getRange(6, 4).getValue()} · ${tab.getRange(6, 3).getValue()}`);
+      `${tab.getRange(6, headerOf(tab).indexOf('오류 코드') + 1).getValue()} · ${tab.getRange(6, headerOf(tab).indexOf('식당명') + 1).getValue()}`);
 
 // 읽으면 모든 줄이 같은 항목으로 온다
 let read = call({ reports: 'pull', sheetName: '2099-01' });
 check('네 줄이 모두 읽힌다', (read.rows || []).length === 4,
       `${(read.rows || []).length}줄`);
 check('모든 줄의 항목이 하나로 같다',
-      read.rows.every((r) => (r.headers || []).join('|') === H2.join('|')));
+      read.rows.every((r) => (r.headers || []).join('|') === after1.join('|')));
 check('항목 줄은 자료로 읽지 않는다',
       read.rows.every((r) => r.cells[0] !== '작성일시'));
 
@@ -621,12 +624,15 @@ check('공개로 만들지 못한 사진이 없다', okShare.mediaPrivate === 0,
       `비공개 ${okShare.mediaPrivate}장`);
 
 const photoTab = ss.getSheetByName('2099-03');
-const photoCell = String(photoTab.getRange(okShare.row, 5).getValue() || '');
+// 사진 칸은 이름으로 찾는다 — 새 달 탭은 앞 달 탭 배치를 따라 열 번호가 앱 순서와 다를 수 있다 (v3.50)
+const photoCol = photoTab.getRange(2, 1, 1, photoTab.getLastColumn()).getValues()[0]
+  .map((v) => String(v || '').trim()).indexOf('현장 사진') + 1;
+const photoCell = String(photoTab.getRange(okShare.row, photoCol).getValue() || '');
 check('첨부 칸에 주소 2개가 적힌다', photoCell.split(NEWLINE).length === 2,
       photoCell.replace(/\n/g, ' | '));
 
 // 여기가 핵심 — 검은 글씨가 아니라 **누를 수 있는 파란 링크**여야 한다
-const cellLinks = photoTab.links.get(`${okShare.row},5`) || [];
+const cellLinks = photoTab.links.get(`${okShare.row},${photoCol}`) || [];
 check('첨부 칸이 눌러서 열 수 있는 링크다', cellLinks.length === 2,
       `링크 ${cellLinks.length}개`);
 check('링크 주소가 드라이브 주소다',
@@ -646,7 +652,7 @@ check('공개 실패를 감추지 않고 알려 준다', blocked.mediaPrivate ==
       `비공개 ${blocked.mediaPrivate}장 (예전에는 0 으로 조용히 넘어갔다)`);
 
 // 비공개 파일도 앱은 볼 수 있어야 한다 — 바이트를 직접 받는 길
-const blockedCell = String(photoTab.getRange(blocked.row, 5).getValue() || '');
+const blockedCell = String(photoTab.getRange(blocked.row, photoCol).getValue() || '');
 const blockedId = (blockedCell.match(/\/d\/([-\w]+)/) || [])[1];
 check('막힌 사진의 파일 id 를 주소에서 뽑을 수 있다', !!blockedId, blockedCell);
 
@@ -1320,21 +1326,24 @@ console.log('── 리포트 번호를 시트가 매긴다 · 고객사 번호�
     row: [`2099-10-${date.slice(4)} 09:00`, '가', number, customer, store, '조치 진행 중'],
     autoNumber: auto ? { label: '리포트 번호', date } : undefined });
   const tab = () => ss.getSheetByName('2099-10');
+  // 열은 이름으로 찾는다 — 새 달 탭은 앞 달 탭 차례를 따른다 (v3.50)
+  const colOf = (name) => tab().getRange(2, 1, 1, tab().getLastColumn()).getValues()[0]
+    .map((v) => String(v || '').trim()).indexOf(name) + 1;
   let r = add('991001', '번호점1', '', '');
-  check('비어 있으면 P + 작성일 + 01', r.ok && r.reportNumber === 'P991001-01' && tab().getRange(r.row, 3).getValue() === 'P991001-01',
+  check('비어 있으면 P + 작성일 + 01', r.ok && r.reportNumber === 'P991001-01' && tab().getRange(r.row, colOf('리포트 번호')).getValue() === 'P991001-01',
         JSON.stringify(r));
   r = add('991001', '번호점2', '', 'P990930-03');
   check('같은 날 두 번째는 02 · 고른 고객사 번호는 고객사 리포트 칸에', r.reportNumber === 'P991001-02'
-        && tab().getRange(r.row, 4).getValue() === 'P990930-03', JSON.stringify(r));
+        && tab().getRange(r.row, colOf('고객사 리포트')).getValue() === 'P990930-03', JSON.stringify(r));
   r = add('991002', '번호점3', '', 'P991002-05');
   check('★ 그날 고객사 번호가 이 달 탭에 있으면 그 뒤로 (05 → 06)', r.reportNumber === 'P991002-06', JSON.stringify(r));
   r = add('260915', '번호점4', '', '');
   check('★ 소비자 앱에 그날 번호가 있으면 겹치지 않게 그 뒤로 (07 · 09 → 10)', r.reportNumber === 'P260915-10', JSON.stringify(r));
   r = add('991001', '번호점5', 'P991001-77', '');
   check('번호가 이미 적혀 있으면 (고친 리포트 · 손으로 적은 번호) 건드리지 않는다', r.reportNumber === ''
-        && tab().getRange(r.row, 3).getValue() === 'P991001-77');
+        && tab().getRange(r.row, colOf('리포트 번호')).getValue() === 'P991001-77');
   r = add('991003', '번호점6', '', '', false);
-  check('옛 앱(autoNumber 없음)은 예전처럼 비운 채로 적는다', r.reportNumber === '' && tab().getRange(r.row, 3).getValue() === '');
+  check('옛 앱(autoNumber 없음)은 예전처럼 비운 채로 적는다', r.reportNumber === '' && tab().getRange(r.row, colOf('리포트 번호')).getValue() === '');
 }
 
 console.log('── 고치며 ✕ 로 뺀 사진 · 영상은 드라이브 휴지통으로 (v3.39)');
@@ -1844,6 +1853,97 @@ check('운영 탭은 알려진 탭 맨 뒤에 차례대로 모인다 (모르는 
   env.sortCalls.count = 0;
   const again = gs.sortTabsByDate();
   check('두 번 눌러도 다시 정렬하지 않는다', env.sortCalls.count === 0 && again.sorted.length === 0);
+}
+
+console.log('── 후속 방문 칸 — 있던 열을 밀지 않는다 · 새 달은 앞 달 차례 (v3.50)');
+{
+  // 실제 2026-11 탭의 열 차례 그대로 (옛 앱이 쓴 탭)
+  const OLD = ['작성일시', '작성자', '리포트 번호', '매장명', '로봇 시리얼', '로봇 모델', '사용 부품', '현장 사진',
+               '증상 요약', '원인', '조치 내용', '처리 결과', '이슈 유형', '고객사 리포트', '상태'];
+  // 새 앱 기기 차례 — 후속 방문은 고객사 리포트 바로 뒤 (ensureFollowupField)
+  const NEW = ['작성일시', '작성자', '리포트 번호', '고객사 리포트', '후속 방문', '매장명', '로봇 시리얼', '로봇 모델',
+               '사용 부품', '이슈 유형', '현장 사진', '증상 요약', '원인', '조치 내용', '처리 결과', '상태'];
+  const T = '2098-11';
+  // 탭은 실제 11월 탭처럼 머리줄이 이미 있는 상태로 시작한다 (첫 업로드가 만들게 두면 앞 달 탭 차례를 따른다)
+  const seeded = ss.insertSheet(T);
+  seeded.getRange(2, 1, 1, OLD.length).setValues([OLD]);
+  const rowOf = (heads, v) => heads.map((h) => (h in v ? v[h] : ''));
+  const up = (heads, v, auto) => call({ sheetName: T, headers: heads, row: rowOf(heads, v),
+    autoNumber: auto ? { label: '리포트 번호', date: auto } : undefined });
+  const pull = () => call({ reports: 'pull', sheetName: T });
+  const cell = (r, row, name) => row.cells[r.headers.indexOf(name)];
+
+  up(OLD, { 작성일시: '2098-11-01 09:00', 작성자: '옛', '리포트 번호': 'P981101-01', 매장명: '앞매장',
+            '조치 내용': '벨트 조임', '처리 결과': '재방문 필요', '고객사 리포트': 'C-1', 상태: '조치 진행 중' });
+  up(OLD, { 작성일시: '2098-11-02 09:00', 작성자: '옛', '리포트 번호': 'P981102-01', 매장명: '옆매장',
+            '조치 내용': '퓨즈 교체', 상태: '조치 완료' });
+  let r = up(NEW, { 작성일시: '2098-11-05 09:00', 작성자: '새', '후속 방문': 'P981101-01', 매장명: '앞매장',
+                    '조치 내용': '벨트 교체', 상태: '조치 진행 중' }, '981105');
+  check('새 앱이 후속 방문을 담아 올릴 수 있다 · 리포트 번호도 그대로 매긴다', r.ok && r.reportNumber === 'P981105-01', JSON.stringify(r));
+  let p = pull();
+  const H = p.headers;
+  check('★ 후속 방문 열은 맨 오른쪽(상태 뒤)에 붙고, 있던 열은 한 칸도 움직이지 않는다',
+        H.join('|') === [...OLD, '후속 방문'].join('|'), H.join(' · '));
+  const [a, b, c] = p.rows;
+  check('★ 열이 끼어도 옛 줄 값은 제 이름 칸에 그대로 (매장 · 조치 · 고객사 · 상태)',
+        cell(p, a, '매장명') === '앞매장' && cell(p, a, '조치 내용') === '벨트 조임' && cell(p, a, '고객사 리포트') === 'C-1'
+        && cell(p, a, '상태') === '조치 진행 중' && cell(p, a, '후속 방문') === ''
+        && cell(p, b, '상태') === '조치 완료' && cell(p, b, '매장명') === '옆매장', JSON.stringify([a.cells, b.cells]));
+  check('새 줄은 이름대로 — 후속 방문엔 앞 번호, 조치 내용엔 조치',
+        cell(p, c, '후속 방문') === 'P981101-01' && cell(p, c, '조치 내용') === '벨트 교체' && cell(p, c, '매장명') === '앞매장'
+        && cell(p, c, '상태') === '조치 진행 중', JSON.stringify(c.cells));
+
+  r = up(OLD, { 작성일시: '2098-11-06 09:00', 작성자: '옛', 매장명: '뒷매장', '조치 내용': '청소', 상태: '모니터링' }, '981106');
+  p = pull();
+  const d = p.rows[3];
+  check('★ 열이 낀 뒤에 옛 앱이 올려도 칸이 밀리지 않는다 (후속 방문은 빈칸)',
+        r.ok && cell(p, d, '매장명') === '뒷매장' && cell(p, d, '조치 내용') === '청소' && cell(p, d, '상태') === '모니터링'
+        && cell(p, d, '후속 방문') === '' && cell(p, d, '리포트 번호') === 'P981106-01', JSON.stringify(d.cells));
+
+  r = call({ reports: 'status', sheetName: T, row: a.row, status: '조치 완료',
+             expect: { createdAt: '2098-11-01 09:00', store: '앞매장' } });
+  p = pull();
+  check('★ 열이 낀 뒤에도 옛 줄 상태 바꾸기가 상태 칸에 들어간다', r.ok && cell(p, p.rows[0], '상태') === '조치 완료'
+        && cell(p, p.rows[0], '고객사 리포트') === 'C-1', JSON.stringify(r));
+
+  // 옛 앱이 새 앱이 쓴 후속 리포트를 고친다 — 옛 앱 항목에도 후속 방문이 있으면 값을 그대로 들고 온다.
+  // 시트 [리포트 항목] 에 후속 방문이 들어가 있으면 옛 앱도 그 칸을 받는다 (빈 글칸으로 보인다).
+  const OLD_WITH = [...OLD.slice(0, -1), '후속 방문', '상태'];
+  r = call({ reports: 'update', sheetName: T, row: c.row, expect: { createdAt: '2098-11-05 09:00', store: '앞매장' },
+             headers: OLD_WITH, row_values: rowOf(OLD_WITH, { 작성일시: '2098-11-05 09:00', 작성자: '새', '리포트 번호': 'P981105-01',
+               매장명: '앞매장', '조치 내용': '벨트 교체 · 장력 확인', '후속 방문': 'P981101-01', 상태: '조치 진행 중' }) });
+  p = pull();
+  const c2 = p.rows.find((x) => cell(p, x, '리포트 번호') === 'P981105-01');
+  check('★ 옛 앱이 고쳐도 후속 방문 값이 남고 열이 늘지 않는다',
+        r.ok && c2 && cell(p, c2, '후속 방문') === 'P981101-01' && cell(p, c2, '조치 내용') === '벨트 교체 · 장력 확인'
+        && p.headers.length === OLD.length + 1, JSON.stringify(r) + ' ' + JSON.stringify(c2 && c2.cells));
+
+  // 아직 항목을 안 받은 옛 앱 — 후속 방문 칸 자체를 모른다
+  r = call({ reports: 'update', sheetName: T, row: c2.row, expect: { createdAt: '2098-11-05 09:00', store: '앞매장' },
+             headers: OLD, row_values: rowOf(OLD, { 작성일시: '2098-11-05 09:00', 작성자: '새', '리포트 번호': 'P981105-01',
+               매장명: '앞매장', '조치 내용': '벨트 교체 · 장력 확인 · 재점검', 상태: '조치 완료' }) });
+  p = pull();
+  const c3 = p.rows.find((x) => cell(p, x, '리포트 번호') === 'P981105-01');
+  check('★ 후속 방문을 모르는 옛 앱이 고쳐도 그 칸 값은 지워지지 않는다',
+        r.ok && c3 && cell(p, c3, '후속 방문') === 'P981101-01' && cell(p, c3, '상태') === '조치 완료'
+        && cell(p, c3, '조치 내용') === '벨트 교체 · 장력 확인 · 재점검', JSON.stringify(c3 && c3.cells));
+
+  // 다음 달 첫 업로드 — 새 앱(후속 방문이 고객사 리포트 뒤)이 올려도 앞 달(11월) 열 차례 그대로
+  r = call({ sheetName: '2098-12', headers: NEW, row: rowOf(NEW, { 작성일시: '2098-12-01 09:00', 작성자: '새',
+             매장명: '새달점', '후속 방문': 'P981105-01', '조치 내용': '점검', 상태: '조치 진행 중' }) });
+  p = call({ reports: 'pull', sheetName: '2098-12' });
+  check('★ 새 달 탭은 앞 달 탭과 같은 열 차례로 만든다 (후속 방문은 맨 오른쪽)',
+        r.ok && r.created === true && p.headers.join('|') === [...OLD, '후속 방문'].join('|'), p.headers.join(' · '));
+  check('새 달 첫 줄도 이름대로 들어간다', cell(p, p.rows[0], '매장명') === '새달점'
+        && cell(p, p.rows[0], '후속 방문') === 'P981105-01' && cell(p, p.rows[0], '상태') === '조치 진행 중',
+        JSON.stringify(p.rows[0] && p.rows[0].cells));
+  // 옛 앱이 탭에 없는 새 항목을 들고 와도 가운데에 끼우지 않는다
+  const OLD_PLUS = ['작성일시', '작성자', '리포트 번호', '매장명', '새 항목', '상태'];
+  call({ sheetName: '2098-12', headers: OLD_PLUS, row: rowOf(OLD_PLUS, { 작성일시: '2098-12-02 09:00', 매장명: '끝점', '새 항목': 'x', 상태: '모니터링' }) });
+  p = call({ reports: 'pull', sheetName: '2098-12' });
+  check('★ 탭에 없는 항목은 언제나 맨 오른쪽에 붙는다',
+        p.headers.join('|') === [...OLD, '후속 방문', '새 항목'].join('|')
+        && cell(p, p.rows[1], '새 항목') === 'x' && cell(p, p.rows[1], '상태') === '모니터링', p.headers.join(' · '));
 }
 
 console.log('='.repeat(62));

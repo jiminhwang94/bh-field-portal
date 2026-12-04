@@ -379,8 +379,8 @@ function handleRequest(e) {
       }
 
       // 한 달은 **표 하나**다 (2행에 항목 줄 하나). 항목이 달라져도 표를
-      // 가르지 않고, 항목 **이름**으로 열을 맞춰 적는다. 새 항목은 그 자리에
-      // 열을 끼워 넣고, 없어진 항목의 열은 옛 기록 보존을 위해 남긴다.
+      // 가르지 않고, 항목 **이름**으로 열을 맞춰 적는다. 새 항목은 맨 오른쪽에
+      // 열을 붙이고(v3.50), 없어진 항목의 열은 옛 기록 보존을 위해 남긴다.
       var picked = openMonthSheet(ss, sheetName);
       var sheet = picked.sheet;
       var created = picked.created;
@@ -389,7 +389,7 @@ function handleRequest(e) {
       if (!created) consolidateIfSplit(sheet);
 
       // 쌓을 자리와 열 배치. map[i] = 앱의 i번째 칸이 갈 시트 열(1-based).
-      var placed = placeForRow(sheet, headers, created);
+      var placed = placeForRow(sheet, headers, created, ss);
       // 날짜 순서 (v3.49.2) — 지난 작업을 나중에 쓰면 그 작성일시 자리에 줄을 끼운다.
       // 평소(지금 쓴 리포트)는 맨 끝이 제자리라 아무것도 옮기지 않는다.
       var target = placeByDate(sheet, placed, createdTextOf(headers, row, placed));
@@ -735,11 +735,31 @@ function placeByDate(sheet, placed, createdText) {
  * 맨 아래 항목 묶음과 지금 항목이 같으면 그 아래에 이어 붙인다.
  * 다르면 **새 항목 줄을 넣고** 그 아래에 적는다 — 탭은 그대로 하나다.
  */
-function placeForRow(sheet, headers, created) {
+function placeForRow(sheet, headers, created, ss) {
   if (created) {
-    writeHeaders(sheet, headers, REPORT_HEADER_ROW);   // 1행은 비우고 2행에 항목명
-    return { target: REPORT_DATA_ROW, first: REPORT_DATA_ROW,
-             map: identityMap(headers.length), width: headers.length };
+    // 새 달 탭은 **앞 달 탭의 열 차례**를 따른다 (v3.50). 시트를 열 위치로 읽는 프로그램이
+    // 있어서, 달이 바뀔 때마다 처음 올린 기기의 항목 순서로 열이 바뀌면 어긋난다.
+    // 앞 달 열 중 지금 앱이 보내는 것만 그 차례대로 두고(없어진 항목의 빈 열은 넘기지 않는다 —
+    // 옛 '식당명' 빈 열이 앞에 오면 매장 열 찾기가 그 빈 열을 잡는다), 앞 달에 없던 항목은
+    // 맨 오른쪽(상태 뒤)에 붙인다. 앞 달 탭이 없으면 예전처럼 앱 순서.
+    var base = ss ? previousMonthHeaders(ss, sheet.getName()) : [];
+    var sent = [];
+    for (var si = 0; si < headers.length; si++) sent.push(String(headers[si] || '').trim());
+    var layout = [];
+    for (var bi0 = 0; bi0 < base.length; bi0++) {
+      if (base[bi0] && sent.indexOf(base[bi0]) >= 0 && layout.indexOf(base[bi0]) < 0) layout.push(base[bi0]);
+    }
+    for (var ni = 0; ni < headers.length; ni++) {
+      var nn = String(headers[ni] || '').trim();
+      if (nn && layout.indexOf(nn) < 0) layout.push(nn);
+    }
+    writeHeaders(sheet, layout, REPORT_HEADER_ROW);    // 1행은 비우고 2행에 항목명
+    var newMap = [];
+    for (var mi = 0; mi < headers.length; mi++) {
+      var at = layout.indexOf(String(headers[mi] || '').trim());
+      newMap.push(at >= 0 ? at + 1 : 0);
+    }
+    return { target: REPORT_DATA_ROW, first: REPORT_DATA_ROW, map: newMap, width: layout.length };
   }
   var block = lastHeaderBlock(sheet);
   var lastRow = sheet.getLastRow();
@@ -756,18 +776,18 @@ function placeForRow(sheet, headers, created) {
              map: identityMap(plainWidth), width: plainWidth };
   }
 
-  // 항목 이름으로 열을 맞춘다. 새 항목은 직전 항목의 오른쪽에 열을 끼워 넣는다.
+  // 항목 이름으로 열을 맞춘다. 새 항목은 **맨 오른쪽(마지막 항목 뒤)에 붙인다** (v3.50).
+  // 예전에는 직전 항목 오른쪽에 열을 끼워 넣어, 그 뒤 열(상태 등)이 한 칸씩 밀렸다 —
+  // 시트를 열 위치로 읽는 프로그램이 어긋난다.
   var sheetHead = block.headers.slice();
   var map = [];
-  var prevIdx = -1;                    // 직전 항목이 자리한 열 (0-based)
   for (var i = 0; i < headers.length; i++) {
     var name = String(headers[i] || '').trim();
     var idx = sheetHead.indexOf(name);
     if (idx < 0 && name) {
-      idx = prevIdx + 1;
-      if (prevIdx < 0) sheet.insertColumnBefore(1);
-      else sheet.insertColumnAfter(prevIdx + 1);
-      sheetHead.splice(idx, 0, name);
+      idx = sheetHead.length;
+      ensureColumns(sheet, idx + 1);
+      sheetHead.push(name);
       var cell = sheet.getRange(block.row, idx + 1);
       cell.setValue(name);
       cell.setFontWeight('bold');
@@ -775,10 +795,31 @@ function placeForRow(sheet, headers, created) {
       if (sheet.getColumnWidth(idx + 1) < 140) sheet.setColumnWidth(idx + 1, 140);
     }
     map.push(idx >= 0 ? idx + 1 : 0);
-    if (idx >= 0) prevIdx = idx;
   }
   return { target: Math.max(sheet.getLastRow() + 1, block.row + 1), first: block.row + 1,
            map: map, width: sheetHead.length };
+}
+
+/**
+ * 새 달 탭이 따를 열 차례 — 이 달보다 앞선 달 탭 중 가장 최근 것의 항목 줄 (v3.50).
+ * 앞선 달이 없으면 가장 최근 달 탭. 달 탭이 하나도 없으면 [].
+ */
+function previousMonthHeaders(ss, name) {
+  var sheets = ss.getSheets();
+  var months = [];
+  for (var i = 0; i < sheets.length; i++) {
+    var n = sheets[i].getName();
+    if (/^\d{4}-\d{2}$/.test(n) && n !== name) months.push({ name: n, sheet: sheets[i] });
+  }
+  if (!months.length) return [];
+  months.sort(function (a, b) { return a.name < b.name ? 1 : a.name > b.name ? -1 : 0; });   // 최근 것부터
+  var pick = null;
+  for (var k = 0; k < months.length; k++) if (months[k].name < name) { pick = months[k]; break; }
+  if (!pick) pick = months[0];
+  var head = lastHeaderBlock(pick.sheet).headers || [];
+  var out = [];
+  for (var h = 0; h < head.length; h++) out.push(String(head[h] || '').trim());
+  return out;
 }
 
 /** i번째 값이 i번째 열로 가는 그대로 배치 */
@@ -2908,10 +2949,14 @@ function handleReports(ss, body) {
         for (var hi = 0; hi < body.headers.length; hi++) {
           byName[String(body.headers[hi] || '').trim()] = line[hi];
         }
+        // 고치는 기기가 모르는 칸은 **있던 값을 그대로 둔다** (v3.50). 예전에는 비웠다 —
+        // 새 항목(후속 방문 등)을 아직 안 받은 기기가 고치면 남이 적은 값이 지워졌다.
+        var keepU = target.getRange(rowIndex, 1, 1, blockU.headers.length).getValues()[0];
         var mapped = [];
         for (var bi = 0; bi < blockU.headers.length; bi++) {
           var key = blockU.headers[bi];
-          mapped.push(Object.prototype.hasOwnProperty.call(byName, key) ? byName[key] : '');
+          mapped.push(Object.prototype.hasOwnProperty.call(byName, key) ? byName[key]
+            : (keepU[bi] === undefined || keepU[bi] === null ? '' : keepU[bi]));
         }
         line = mapped;
       }
@@ -3349,7 +3394,7 @@ function restoreGuide(ss, guide) {
 function restoreReport(ss, data) {
   var picked = openMonthSheet(ss, data.sheetName);
   var sheet = picked.sheet;
-  var placed = placeForRow(sheet, data.headers || [], picked.created);
+  var placed = placeForRow(sheet, data.headers || [], picked.created, ss);
   placed.target = placeByDate(sheet, placed, createdTextOf(data.headers || [], data.row || [], placed));
   var aligned = [];
   for (var f = 0; f < placed.width; f++) aligned.push('');

@@ -45,6 +45,7 @@ export async function ensureFirstData() {
     await store.ensureWorkField().catch(() => {});
     await store.ensureCustomerField().catch(() => {});
     await store.ensureCauseField().catch(() => {});
+    await store.ensureFollowupField().catch(() => {});
     await store.ensureDefaultWork().catch(() => {});
   }
   // 기본 항목을 갖춘 것은 앱이 알아서 한 일이다 — 알리지 않는다 (v3.48)
@@ -84,8 +85,10 @@ export async function catchUpFromSheet() {
     const madeCustomer = fields ? await store.ensureCustomerField().catch(() => false) : false;
     // '원인' 항목 (v3.42 · 3C) — 증상 → 원인 → 조치
     const madeCause = fields ? await store.ensureCauseField().catch(() => false) : false;
+    // '후속 방문' 항목 (v3.50) — 같은 문제로 다시 간 방문이면 앞 리포트 번호
+    const madeFollowup = fields ? await store.ensureFollowupField().catch(() => false) : false;
     if (changedSomething(fields) || changedSomething(inventory)
-        || changedSomething(guides) || changedSomething(work) || madeWorkField || madeCustomer || madeCause) {
+        || changedSomething(guides) || changedSomething(work) || madeWorkField || madeCustomer || madeCause || madeFollowup) {
       window.dispatchEvent(new HashChangeEvent('hashchange'));
     }
     // 새 버전이 있는지도 함께 (띠만 바뀌고 화면은 건드리지 않는다)

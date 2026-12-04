@@ -244,6 +244,31 @@ check("확인은 창을 겹치지 않고 줄 안에서 묻는다",
       "시트 위에 창을 또 띄우면 둘 다 사라진다")
 
 print()
+print("후속 방문 (v3.50)")
+# 옛 앱은 '조치' 가 든 첫 칸을 조치 내용 칸으로 잡는다 (actionField · valueOf(e,'조치')).
+# 이 칸 이름에 '조치' 가 들어가면 아직 업데이트 안 한 태블릿이 3C 조치를 앞 리포트 번호 칸에 적는다.
+_fu = re.search(r"fieldLabel:'([^']*후속[^']*)'", _defaults)
+check("기본 항목에 후속 방문 칸이 있다", bool(_fu), "1단계에서 앞 리포트를 고르는 칸")
+check("후속 칸 이름에 다른 칸을 찾는 낱말이 없다",
+      bool(_fu) and not any(w in _fu.group(1) for w in
+                            ("조치", "리포트번호", "고객사", "매장", "식당", "부품", "증상", "모델",
+                             "시리얼", "오류코드", "처리", "결과", "원인", "이슈유형", "작업")),
+      "옛 앱이 낱말로 칸을 찾는다 — 겹치면 다른 칸의 값이 이 칸에 들어간다")
+check("조치 칸 찾기가 '후속' 칸을 건너뛴다",
+      has_re(r"actionField\s*=\s*fields\.find\([^;]*includes\('후속'\)"),
+      "누가 이름을 '후속 조치' 로 바꿔도 3C 조치가 엉뚱한 칸에 붙지 않게")
+check("후속 칸은 1단계(접수 건)에 있다", has_re(r"includes\('후속'\)\)\s*return\s*'visit'"))
+check("시트 항목을 받은 뒤에 후속 칸을 갖춘다 (팀 공통으로 올라간다)",
+      defines("ensureFollowupField")
+      and has_re(r"fields\s*\?\s*await\s+store\.ensureFollowupField\(\)"),
+      "받기 전에 만들면 시트에 없는 항목으로 보여 받기가 지워 버린다")
+fu_mod = module_of("openFollowupPicker")
+check("앞 리포트는 번호로도 매장명으로도 찾는다",
+      bool(fu_mod) and has_re(r"numberOf\(\w+\)\)\.includes\(", fu_mod) and has_re(r"\.store\)\.includes\(", fu_mod))
+check("찾기 칸은 한글 조합이 끝날 때도 다시 그린다",
+      bool(fu_mod) and has("'compositionend'", fu_mod), "input 만 들으면 마지막 글자가 늦게 걸린다")
+
+print()
 if fails:
     print("실패 %d건: %s" % (len(fails), ", ".join(fails)))
     sys.exit(1)

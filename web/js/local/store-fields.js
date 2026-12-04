@@ -93,7 +93,8 @@ export async function reorderFields(orderedIds) {
  * 작성 화면은 두 칸짜리 격자라, 짧은 항목은 둘씩 짝지어 놓인다.
  * 긴 항목(여러 줄·첨부)은 한 줄을 통째로 쓴다:
  *
- *     리포트 번호 | 매장명
+ *     리포트 번호 | 후속 방문
+ *     매장명
  *     로봇 시리얼 | 로봇 모델
  *     사용 부품   | 이슈 유형
  *     오류 코드
@@ -106,6 +107,9 @@ export async function reorderFields(orderedIds) {
 export const DEFAULT_FIELDS = [
   { fieldLabel: '리포트 번호', fieldType: 'TEXT', options: null, isRequired: true },     // 올릴 때 시트가 매긴다 (v3.39)
   { fieldLabel: '고객사 리포트', fieldType: 'TEXT', options: null, isRequired: false },  // 고른 접수 번호 (v3.39)
+  // 이어지는 방문이면 앞 리포트 번호 (v3.50). 이름에 '조치' 를 넣지 않는다 — 옛 앱은 '조치' 가 든 첫 칸을
+  // 조치 내용 칸으로 잡는다. 시트에 이 칸이 생기면 아직 안 올린 태블릿이 3C 조치를 여기에 적는다.
+  { fieldLabel: '후속 방문', fieldType: 'TEXT', options: null, isRequired: false },
   { fieldLabel: '매장명', fieldType: 'TEXT', options: null, isRequired: true },
   { fieldLabel: '로봇 시리얼', fieldType: 'TEXT', options: null, isRequired: true },
   { fieldLabel: '로봇 모델', fieldType: 'DROPDOWN',
@@ -219,6 +223,26 @@ export async function ensureCauseField() {
   const symptom = sorted.find((f) => fieldLabelKey(f.fieldLabel).includes('증상'));
   const action = sorted.find((f) => fieldLabelKey(f.fieldLabel).includes('조치내용'));
   const at = symptom ? ids.indexOf(symptom.id) + 1 : action ? ids.indexOf(action.id) : ids.length;
+  ids.splice(at, 0, made.id);
+  await reorderFields(ids);
+  return true;
+}
+
+/**
+ * '후속 방문' 항목 (v3.50) — 없으면 만들어 '고객사 리포트'(없으면 '리포트 번호') 바로 뒤에 둔다.
+ * 같은 문제로 다시 간 방문이면 1단계에서 체크하고 앞 리포트를 고른다 — 값은 앞 리포트 번호.
+ * 시트를 쓰는 기기는 항목을 받은 뒤에 부른다 — 팀 공통 항목으로 올라간다.
+ * '후속' 이 든 칸이 이미 있으면(누가 이름을 바꿨어도) 새로 만들지 않는다.
+ */
+export async function ensureFollowupField() {
+  const rows = await idb.getAll('fields');
+  if (rows.some((f) => fieldLabelKey(f.fieldLabel).includes('후속'))) return false;
+  const made = await saveField({ fieldLabel: '후속 방문', fieldType: 'TEXT', isRequired: false });
+  const sorted = (await idb.getAll('fields')).sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0));
+  const ids = sorted.map((f) => f.id).filter((id) => id !== made.id);
+  const after = sorted.find((f) => fieldLabelKey(f.fieldLabel) === '고객사리포트')
+    || sorted.find((f) => fieldLabelKey(f.fieldLabel) === '리포트번호');
+  const at = after ? ids.indexOf(after.id) + 1 : 0;
   ids.splice(at, 0, made.id);
   await reorderFields(ids);
   return true;
